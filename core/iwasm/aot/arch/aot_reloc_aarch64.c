@@ -5,6 +5,21 @@
 
 #include "aot_reloc.h"
 
+/* Preserve executable addresses in PC-relative arithmetic while reading
+ * and writing instruction slots through the writable alias on platforms
+ * with split instruction/data mappings. */
+static int32 *
+relocation_insn_addr(void *address)
+{
+#if (WASM_MEM_DUAL_BUS_MIRROR != 0)
+    void *mirror = os_get_dbus_mirror(address);
+    bh_assert(mirror != NULL);
+    return (int32 *)mirror;
+#else
+    return (int32 *)address;
+#endif
+}
+
 #define R_AARCH64_MOVW_UABS_G0 263
 #define R_AARCH64_MOVW_UABS_G0_NC 264
 #define R_AARCH64_MOVW_UABS_G1 265
@@ -90,7 +105,7 @@ init_plt_table(uint8 *plt)
 {
     uint32 i, num = sizeof(target_sym_map) / sizeof(SymbolMap);
     for (i = 0; i < num; i++) {
-        uint32 *p = (uint32 *)plt;
+        uint32 *p = (uint32 *)relocation_insn_addr(plt);
         *p++ = 0xf81f0ffe; /* str  x30, [sp, #-16]! */
         *p++ = 0x100000be; /* adr  x30, #20; symbol addr is PC + 5 instructions
                               below */
@@ -145,11 +160,12 @@ apply_relocation(AOTModule *module, uint8 *target_section_addr,
         {
             void *S, *P = (void *)(target_section_addr + reloc_offset);
             int64 X, A, initial_addend;
-            int32 insn, imm26;
+            int32 *insn_addr, insn, imm26;
 
             CHECK_RELOC_OFFSET(sizeof(int32));
 
-            insn = *(int32 *)P;
+            insn_addr = relocation_insn_addr(P);
+            insn = *insn_addr;
             imm26 = insn & 0x3FFFFFF;
             SIGN_EXTEND_TO_INT64(imm26 << 2, 28, initial_addend);
             A = initial_addend;
@@ -194,7 +210,7 @@ apply_relocation(AOTModule *module, uint8 *target_section_addr,
             }
 
             /* write the imm26 back to instruction */
-            *(int32 *)P = (insn & 0xFC000000) | ((int32)((X >> 2) & 0x3FFFFFF));
+            *insn_addr = (insn & 0xFC000000) | ((int32)((X >> 2) & 0x3FFFFFF));
             break;
         }
 
@@ -209,11 +225,12 @@ apply_relocation(AOTModule *module, uint8 *target_section_addr,
             void *S = symbol_addr,
                  *P = (void *)(target_section_addr + reloc_offset);
             int64 X, A, initial_addend;
-            int32 insn, imm16;
+            int32 *insn_addr, insn, imm16;
 
             CHECK_RELOC_OFFSET(sizeof(int32));
 
-            insn = *(int32 *)P;
+            insn_addr = relocation_insn_addr(P);
+            insn = *insn_addr;
             imm16 = (insn >> 5) & 0xFFFF;
 
             SIGN_EXTEND_TO_INT64(imm16, 16, initial_addend);
@@ -245,22 +262,22 @@ apply_relocation(AOTModule *module, uint8 *target_section_addr,
             switch (reloc_type) {
                 case R_AARCH64_MOVW_UABS_G0:
                 case R_AARCH64_MOVW_UABS_G0_NC:
-                    *(int32 *)P =
+                    *insn_addr =
                         (insn & 0xFFE0001F) | ((int32)((X & 0xFFFF) << 5));
                     break;
                 case R_AARCH64_MOVW_UABS_G1:
                 case R_AARCH64_MOVW_UABS_G1_NC:
-                    *(int32 *)P = (insn & 0xFFE0001F)
-                                  | ((int32)(((X >> 16) & 0xFFFF) << 5));
+                    *insn_addr = (insn & 0xFFE0001F)
+                                 | ((int32)(((X >> 16) & 0xFFFF) << 5));
                     break;
                 case R_AARCH64_MOVW_UABS_G2:
                 case R_AARCH64_MOVW_UABS_G2_NC:
-                    *(int32 *)P = (insn & 0xFFE0001F)
-                                  | ((int32)(((X >> 32) & 0xFFFF) << 5));
+                    *insn_addr = (insn & 0xFFE0001F)
+                                 | ((int32)(((X >> 32) & 0xFFFF) << 5));
                     break;
                 case R_AARCH64_MOVW_UABS_G3:
-                    *(int32 *)P = (insn & 0xFFE0001F)
-                                  | ((int32)(((X >> 48) & 0xFFFF) << 5));
+                    *insn_addr = (insn & 0xFFE0001F)
+                                 | ((int32)(((X >> 48) & 0xFFFF) << 5));
                     break;
                 default:
                     bh_assert(0);
@@ -275,11 +292,12 @@ apply_relocation(AOTModule *module, uint8 *target_section_addr,
             void *S = symbol_addr,
                  *P = (void *)(target_section_addr + reloc_offset);
             int64 X, A, initial_addend;
-            int32 insn, immhi19, immlo2, imm21;
+            int32 *insn_addr, insn, immhi19, immlo2, imm21;
 
             CHECK_RELOC_OFFSET(sizeof(int32));
 
-            insn = *(int32 *)P;
+            insn_addr = relocation_insn_addr(P);
+            insn = *insn_addr;
             immhi19 = (insn >> 5) & 0x7FFFF;
             immlo2 = (insn >> 29) & 0x3;
             imm21 = (immhi19 << 2) | immlo2;
@@ -299,7 +317,7 @@ apply_relocation(AOTModule *module, uint8 *target_section_addr,
             /* write the imm21 back to instruction */
             immhi19 = (int32)(((X >> 12) >> 2) & 0x7FFFF);
             immlo2 = (int32)((X >> 12) & 0x3);
-            *(int32 *)P = (insn & 0x9F00001F) | (immlo2 << 29) | (immhi19 << 5);
+            *insn_addr = (insn & 0x9F00001F) | (immlo2 << 29) | (immhi19 << 5);
 
             break;
         }
@@ -309,11 +327,12 @@ apply_relocation(AOTModule *module, uint8 *target_section_addr,
             void *S = symbol_addr,
                  *P = (void *)(target_section_addr + reloc_offset);
             int64 X, A, initial_addend;
-            int32 insn, imm12;
+            int32 *insn_addr, insn, imm12;
 
             CHECK_RELOC_OFFSET(sizeof(int32));
 
-            insn = *(int32 *)P;
+            insn_addr = relocation_insn_addr(P);
+            insn = *insn_addr;
             imm12 = (insn >> 10) & 0xFFF;
 
             SIGN_EXTEND_TO_INT64(imm12, 12, initial_addend);
@@ -326,7 +345,7 @@ apply_relocation(AOTModule *module, uint8 *target_section_addr,
             /* No need to check overflow for this relocation type */
 
             /* write the imm12 back to instruction */
-            *(int32 *)P = (insn & 0xFFC003FF) | ((int32)((X & 0xFFF) << 10));
+            *insn_addr = (insn & 0xFFC003FF) | ((int32)((X & 0xFFF) << 10));
             break;
         }
 
@@ -339,11 +358,12 @@ apply_relocation(AOTModule *module, uint8 *target_section_addr,
             void *S = symbol_addr,
                  *P = (void *)(target_section_addr + reloc_offset);
             int64 X, A, initial_addend;
-            int32 insn, imm12;
+            int32 *insn_addr, insn, imm12;
 
             CHECK_RELOC_OFFSET(sizeof(int32));
 
-            insn = *(int32 *)P;
+            insn_addr = relocation_insn_addr(P);
+            insn = *insn_addr;
             imm12 = (insn >> 10) & 0xFFF;
 
             SIGN_EXTEND_TO_INT64(imm12, 12, initial_addend);
@@ -358,24 +378,24 @@ apply_relocation(AOTModule *module, uint8 *target_section_addr,
             /* write the imm12 back to instruction */
             switch (reloc_type) {
                 case R_AARCH64_LDST8_ABS_LO12_NC:
-                    *(int32 *)P =
+                    *insn_addr =
                         (insn & 0xFFC003FF) | ((int32)((X & 0xFFF) << 10));
                     break;
                 case R_AARCH64_LDST16_ABS_LO12_NC:
-                    *(int32 *)P = (insn & 0xFFC003FF)
-                                  | ((int32)(((X & 0xFFF) >> 1) << 10));
+                    *insn_addr = (insn & 0xFFC003FF)
+                                 | ((int32)(((X & 0xFFF) >> 1) << 10));
                     break;
                 case R_AARCH64_LDST32_ABS_LO12_NC:
-                    *(int32 *)P = (insn & 0xFFC003FF)
-                                  | ((int32)(((X & 0xFFF) >> 2) << 10));
+                    *insn_addr = (insn & 0xFFC003FF)
+                                 | ((int32)(((X & 0xFFF) >> 2) << 10));
                     break;
                 case R_AARCH64_LDST64_ABS_LO12_NC:
-                    *(int32 *)P = (insn & 0xFFC003FF)
-                                  | ((int32)(((X & 0xFFF) >> 3) << 10));
+                    *insn_addr = (insn & 0xFFC003FF)
+                                 | ((int32)(((X & 0xFFF) >> 3) << 10));
                     break;
                 case R_AARCH64_LDST128_ABS_LO12_NC:
-                    *(int32 *)P = (insn & 0xFFC003FF)
-                                  | ((int32)(((X & 0xFFF) >> 4) << 10));
+                    *insn_addr = (insn & 0xFFC003FF)
+                                 | ((int32)(((X & 0xFFF) >> 4) << 10));
                     break;
                 default:
                     bh_assert(0);
