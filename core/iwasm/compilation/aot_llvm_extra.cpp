@@ -14,19 +14,26 @@
 #include <llvm/ADT/Twine.h>
 #include <llvm/Analysis/TargetTransformInfo.h>
 #include <llvm/CodeGen/TargetPassConfig.h>
-#include <llvm/ExecutionEngine/ExecutionEngine.h>
 #include <llvm/MC/MCSubtargetInfo.h>
+#if LLVM_VERSION_MAJOR >= 14
+#include <llvm/MC/TargetRegistry.h>
+#else
+#include <llvm/Support/TargetRegistry.h>
+#endif
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm-c/Core.h>
-#include <llvm-c/ExecutionEngine.h>
 #if LLVM_VERSION_MAJOR < 17
 #include <llvm-c/Initialization.h>
 #endif
+#if WASM_ENABLE_JIT != 0
+#include <llvm/ExecutionEngine/ExecutionEngine.h>
+#include <llvm-c/ExecutionEngine.h>
 #include <llvm/ExecutionEngine/GenericValue.h>
 #include <llvm/ExecutionEngine/JITEventListener.h>
 #include <llvm/ExecutionEngine/RTDyldMemoryManager.h>
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
+#endif
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Instructions.h>
@@ -65,7 +72,9 @@
 #include "aot_llvm.h"
 
 using namespace llvm;
+#if WASM_ENABLE_JIT != 0
 using namespace llvm::orc;
+#endif
 
 #if LLVM_VERSION_MAJOR >= 17
 namespace llvm {
@@ -77,7 +86,8 @@ using Optional = std::optional<T>;
 LLVM_C_EXTERN_C_BEGIN
 
 bool
-aot_check_simd_compatibility(const char *arch_c_str, const char *cpu_c_str);
+aot_check_simd_compatibility(const char *arch_c_str, const char *cpu_c_str,
+                             const char *features_c_str);
 
 void
 aot_apply_llvm_new_pass_manager(AOTCompContext *comp_ctx, LLVMModuleRef module);
@@ -146,26 +156,26 @@ ExpandMemoryOpPass::run(Function &F, FunctionAnalysisManager &AM)
 }
 
 bool
-aot_check_simd_compatibility(const char *arch_c_str, const char *cpu_c_str)
+aot_check_simd_compatibility(const char *arch_c_str, const char *cpu_c_str,
+                             const char *features_c_str)
 {
 #if WASM_ENABLE_SIMD != 0
     if (!arch_c_str || !cpu_c_str) {
         return false;
     }
 
-    llvm::SmallVector<std::string, 1> targetAttributes;
+    std::string err_str;
     llvm::Triple targetTriple(arch_c_str, "", "");
-    auto targetMachine =
-        std::unique_ptr<llvm::TargetMachine>(llvm::EngineBuilder().selectTarget(
-            targetTriple, "", std::string(cpu_c_str), targetAttributes));
-    if (!targetMachine) {
+    const llvm::Target *target =
+        llvm::TargetRegistry::lookupTarget(targetTriple.getTriple(), err_str);
+    if (!target) {
         return false;
     }
 
-    const llvm::Triple::ArchType targetArch =
-        targetMachine->getTargetTriple().getArch();
-    const llvm::MCSubtargetInfo *subTargetInfo =
-        targetMachine->getMCSubtargetInfo();
+    const llvm::Triple::ArchType targetArch = targetTriple.getArch();
+    std::unique_ptr<llvm::MCSubtargetInfo> subTargetInfo(
+        target->createMCSubtargetInfo(targetTriple.getTriple(), cpu_c_str,
+                                      features_c_str ? features_c_str : ""));
     if (subTargetInfo == nullptr) {
         return false;
     }

@@ -4014,8 +4014,22 @@ aot_compile_wasm(AOTCompContext *comp_ctx)
 
     bh_print_time("Begin to compile WASM bytecode to LLVM IR");
     for (i = 0; i < comp_ctx->func_ctx_count; i++) {
+        AOTFuncContext *cur_func_ctx;
         if (!aot_compile_func(comp_ctx, i)) {
             return false;
+        }
+        cur_func_ctx = comp_ctx->func_ctxes[i];
+        if (cur_func_ctx) {
+            if (cur_func_ctx->mem_info) {
+                wasm_runtime_free(cur_func_ctx->mem_info);
+                cur_func_ctx->mem_info = NULL;
+            }
+            aot_block_stack_destroy(comp_ctx, &cur_func_ctx->block_stack);
+            aot_checked_addr_list_destroy(cur_func_ctx);
+        }
+        if (((i + 1) % 1000 == 0) || (i + 1 == comp_ctx->func_ctx_count)) {
+            LOG_VERBOSE("Compiled %" PRIu32 "/%" PRIu32 " functions to LLVM IR",
+                        i + 1, comp_ctx->func_ctx_count);
         }
     }
 
@@ -4051,6 +4065,7 @@ aot_compile_wasm(AOTCompContext *comp_ctx)
 #endif
 
     if (comp_ctx->is_jit_mode) {
+#if WASM_ENABLE_JIT != 0
         LLVMErrorRef err;
         LLVMOrcJITDylibRef orc_main_dylib;
         LLVMOrcThreadSafeModuleRef orc_thread_safe_module;
@@ -4088,6 +4103,10 @@ aot_compile_wasm(AOTCompContext *comp_ctx)
             }
             comp_ctx->jit_stack_sizes = (uint32 *)addr;
         }
+#else
+        aot_set_last_error("JIT mode is disabled in this compiler build.");
+        return false;
+#endif
     }
 
     return true;

@@ -12,8 +12,10 @@
 #include "llvm-c/Target.h"
 #include "llvm-c/Core.h"
 #include "llvm-c/Object.h"
+#if WASM_ENABLE_JIT != 0
 #include "llvm-c/OrcEE.h"
 #include "llvm-c/ExecutionEngine.h"
+#endif
 #include "llvm-c/Analysis.h"
 #include "llvm-c/BitWriter.h"
 #if LLVM_VERSION_MAJOR < 17
@@ -24,17 +26,23 @@
 #include "llvm-c/Initialization.h"
 #endif
 
+#if WASM_ENABLE_JIT != 0
 #include "llvm-c/Orc.h"
+#endif
 #include "llvm-c/Error.h"
 #include "llvm-c/Support.h"
 
 #include "llvm-c/TargetMachine.h"
+#if WASM_ENABLE_JIT != 0
 #include "llvm-c/LLJIT.h"
+#endif
 #if WASM_ENABLE_DEBUG_AOT != 0
 #include "llvm-c/DebugInfo.h"
 #endif
 
+#if WASM_ENABLE_JIT != 0
 #include "aot_orc_extra.h"
+#endif
 #include "aot_comp_option.h"
 
 #if defined(_WIN32) || defined(_WIN32_)
@@ -398,9 +406,11 @@ typedef struct AOTCompContext {
     /* Hardware intrinsic compatibility flags */
     uint64 flags[8];
 
+#if WASM_ENABLE_JIT != 0
     /* required by JIT */
     LLVMOrcLLLazyJITRef orc_jit;
     LLVMOrcThreadSafeContextRef orc_thread_safe_context;
+#endif
 
     LLVMModuleRef module;
 
@@ -642,7 +652,8 @@ aot_load_const_from_table(AOTCompContext *comp_ctx, LLVMValueRef base,
                           const WASMValue *value, uint8 value_type);
 
 bool
-aot_check_simd_compatibility(const char *arch_c_str, const char *cpu_c_str);
+aot_check_simd_compatibility(const char *arch_c_str, const char *cpu_c_str,
+                             const char *features_c_str);
 
 void
 aot_apply_llvm_new_pass_manager(AOTCompContext *comp_ctx, LLVMModuleRef module);

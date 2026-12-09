@@ -2409,6 +2409,7 @@ aot_handle_llvm_errmsg(const char *string, LLVMErrorRef err)
     LLVMDisposeErrorMessage(err_msg);
 }
 
+#if WASM_ENABLE_JIT != 0
 static bool
 create_target_machine_detect_host(AOTCompContext *comp_ctx)
 {
@@ -2592,6 +2593,7 @@ fail:
         LLVMOrcDisposeLLLazyJIT(orc_jit);
     return ret;
 }
+#endif /* WASM_ENABLE_JIT != 0 */
 
 bool
 aot_compiler_init(void)
@@ -2602,7 +2604,32 @@ aot_compiler_init(void)
 #endif
 
 /* fuzzing only use host targets for simple */
-#if WASM_ENABLE_WAMR_COMPILER != 0 && WASM_ENABLE_FUZZ_TEST == 0
+#if defined(WAMR_AOT_CUSTOM_TARGETS)
+#if defined(WAMR_AOT_INIT_AARCH64)
+    LLVMInitializeAArch64TargetInfo();
+    LLVMInitializeAArch64Target();
+    LLVMInitializeAArch64TargetMC();
+    LLVMInitializeAArch64AsmPrinter();
+#endif
+#if defined(WAMR_AOT_INIT_X86)
+    LLVMInitializeX86TargetInfo();
+    LLVMInitializeX86Target();
+    LLVMInitializeX86TargetMC();
+    LLVMInitializeX86AsmPrinter();
+#endif
+#if defined(WAMR_AOT_INIT_RISCV)
+    LLVMInitializeRISCVTargetInfo();
+    LLVMInitializeRISCVTarget();
+    LLVMInitializeRISCVTargetMC();
+    LLVMInitializeRISCVAsmPrinter();
+#endif
+#if defined(WAMR_AOT_INIT_ARM)
+    LLVMInitializeARMTargetInfo();
+    LLVMInitializeARMTarget();
+    LLVMInitializeARMTargetMC();
+    LLVMInitializeARMAsmPrinter();
+#endif
+#elif WASM_ENABLE_WAMR_COMPILER != 0 && WASM_ENABLE_FUZZ_TEST == 0
     /* Init environment of all targets for AOT compiler */
     LLVMInitializeAllTargetInfos();
     LLVMInitializeAllTargets();
@@ -2649,6 +2676,7 @@ aot_create_comp_context(const AOTCompData *comp_data, aot_comp_option_t option)
     comp_ctx->comp_data = comp_data;
 
     /* Create LLVM context, module and builder */
+#if WASM_ENABLE_JIT != 0
     comp_ctx->orc_thread_safe_context = LLVMOrcCreateNewThreadSafeContext();
     if (!comp_ctx->orc_thread_safe_context) {
         aot_set_last_error("create LLVM ThreadSafeContext failed.");
@@ -2663,6 +2691,12 @@ aot_create_comp_context(const AOTCompData *comp_data, aot_comp_option_t option)
         aot_set_last_error("get context from LLVM ThreadSafeContext failed.");
         goto fail;
     }
+#else
+    if (!(comp_ctx->context = LLVMContextCreate())) {
+        aot_set_last_error("create LLVM Context failed.");
+        goto fail;
+    }
+#endif
 
     if (!(comp_ctx->builder = LLVMCreateBuilderInContext(comp_ctx->context))) {
         aot_set_last_error("create LLVM builder failed.");
@@ -2819,6 +2853,7 @@ aot_create_comp_context(const AOTCompData *comp_data, aot_comp_option_t option)
 #endif
 #endif
 
+#if WASM_ENABLE_JIT != 0
         /* Create TargetMachine */
         if (!create_target_machine_detect_host(comp_ctx))
             goto fail;
@@ -2826,6 +2861,10 @@ aot_create_comp_context(const AOTCompData *comp_data, aot_comp_option_t option)
         /* Create LLJIT Instance */
         if (!orc_jit_create(comp_ctx))
             goto fail;
+#else
+        aot_set_last_error("JIT mode is disabled in this compiler build.");
+        goto fail;
+#endif
     }
     else {
         /* Create LLVM target machine */
@@ -2842,8 +2881,8 @@ aot_create_comp_context(const AOTCompData *comp_data, aot_comp_option_t option)
             triple = option->target_arch;
             arch = NULL;
             abi = NULL;
-            cpu = NULL;
-            features = NULL;
+            cpu = option->target_cpu;
+            features = option->cpu_features;
         }
 
         opt_level = option->opt_level;
@@ -3057,11 +3096,6 @@ aot_create_comp_context(const AOTCompData *comp_data, aot_comp_option_t option)
                                  - strlen(vendor_sys)),
                         abi, (uint32)strlen(abi));
             triple = triple_buf;
-        }
-
-        if (!cpu && features) {
-            aot_set_last_error("cpu isn't specified for cpu features.");
-            goto fail;
         }
 
         if (!triple && !cpu) {
@@ -3345,7 +3379,7 @@ aot_create_comp_context(const AOTCompData *comp_data, aot_comp_option_t option)
     }
 
     if (option->enable_simd) {
-        char *tmp;
+        char *tmp, *feat_tmp;
         bool check_simd_ret;
 
         comp_ctx->enable_simd = true;
@@ -3354,9 +3388,12 @@ aot_create_comp_context(const AOTCompData *comp_data, aot_comp_option_t option)
             aot_set_last_error("get CPU from Target Machine fail");
             goto fail;
         }
+        feat_tmp = LLVMGetTargetMachineFeatureString(comp_ctx->target_machine);
 
-        check_simd_ret =
-            aot_check_simd_compatibility(comp_ctx->target_arch, tmp);
+        check_simd_ret = aot_check_simd_compatibility(comp_ctx->target_arch,
+                                                      tmp, feat_tmp);
+        if (feat_tmp)
+            LLVMDisposeMessage(feat_tmp);
         LLVMDisposeMessage(tmp);
         if (!check_simd_ret) {
             aot_set_last_error("SIMD compatibility check failed, "
@@ -3461,6 +3498,7 @@ aot_destroy_comp_context(AOTCompContext *comp_ctx)
         LLVMDisposeDIBuilder(comp_ctx->debug_builder);
 #endif
 
+#if WASM_ENABLE_JIT != 0
     if (comp_ctx->orc_thread_safe_context)
         LLVMOrcDisposeThreadSafeContext(comp_ctx->orc_thread_safe_context);
 
@@ -3470,6 +3508,12 @@ aot_destroy_comp_context(AOTCompContext *comp_ctx)
     /* Has to be the last one */
     if (comp_ctx->orc_jit)
         LLVMOrcDisposeLLLazyJIT(comp_ctx->orc_jit);
+#else
+    if (comp_ctx->module)
+        LLVMDisposeModule(comp_ctx->module);
+    if (comp_ctx->context)
+        LLVMContextDispose(comp_ctx->context);
+#endif
 
     if (comp_ctx->func_ctxes)
         aot_destroy_func_contexts(comp_ctx, comp_ctx->func_ctxes,

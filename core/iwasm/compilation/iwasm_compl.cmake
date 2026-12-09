@@ -15,6 +15,12 @@ else()
                     ${IWASM_COMPL_DIR}/*.cpp)
 endif()
 
+if (NOT WAMR_BUILD_JIT EQUAL 1)
+    list (REMOVE_ITEM source_all
+                      ${IWASM_COMPL_DIR}/aot_orc_extra.cpp
+                      ${IWASM_COMPL_DIR}/aot_orc_extra2.cpp)
+endif()
+
 set (IWASM_COMPL_SOURCE ${source_all})
 
 # Disable rtti to works with LLVM

@@ -4366,8 +4366,6 @@ aot_obj_data_create(AOTCompContext *comp_ctx)
     AOTObjectData *obj_data;
     LLVMTargetRef target = LLVMGetTargetMachineTarget(comp_ctx->target_machine);
 
-    bh_print_time("Begin to emit object file to buffer");
-
     if (!(obj_data = wasm_runtime_malloc(sizeof(AOTObjectData)))) {
         aot_set_last_error("allocate memory failed.");
         return false;
@@ -4476,6 +4474,18 @@ aot_obj_data_create(AOTCompContext *comp_ctx)
             aot_set_last_error("llvm emit to memory buffer failed.");
             goto fail;
         }
+#if WASM_ENABLE_JIT == 0
+        /* Free the LLVM IR Module immediately after MC object emission to
+         * lower peak memory before parsing ELF sections and building AOT data. */
+        if (comp_ctx->builder) {
+            LLVMDisposeBuilder(comp_ctx->builder);
+            comp_ctx->builder = NULL;
+        }
+        if (comp_ctx->module) {
+            LLVMDisposeModule(comp_ctx->module);
+            comp_ctx->module = NULL;
+        }
+#endif
     }
 
     if (!(obj_data->binary = LLVMCreateBinary(obj_data->mem_buf, NULL, &err))) {
@@ -4541,6 +4551,8 @@ aot_emit_aot_file_buf(AOTCompContext *comp_ctx, AOTCompData *comp_data,
 
     if (!obj_data)
         return NULL;
+
+    bh_print_time("Begin to emit AOT file");
 
     aot_file_size = aot_get_aot_file_size(comp_ctx, comp_data, obj_data);
     if (aot_file_size == 0) {
@@ -4620,8 +4632,6 @@ aot_emit_aot_file(AOTCompContext *comp_ctx, AOTCompData *comp_data,
     uint32 aot_file_size;
     bool ret = false;
     FILE *file;
-
-    bh_print_time("Begin to emit AOT file");
 
     if (!(aot_file_buf =
               aot_emit_aot_file_buf(comp_ctx, comp_data, &aot_file_size))) {
