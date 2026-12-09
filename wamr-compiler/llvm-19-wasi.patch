@@ -1,0 +1,818 @@
+diff --git a/clang/tools/driver/CMakeLists.txt b/clang/tools/driver/CMakeLists.txt
+index 290bf2a42..cf9f8866a 100644
+--- a/clang/tools/driver/CMakeLists.txt
++++ b/clang/tools/driver/CMakeLists.txt
+@@ -1,5 +1,11 @@
++if(WASI)
++  set(_clang_driver_targets WebAssembly)
++else()
++  set(_clang_driver_targets ${LLVM_TARGETS_TO_BUILD})
++endif()
++
+ set( LLVM_LINK_COMPONENTS
+-  ${LLVM_TARGETS_TO_BUILD}
++  ${_clang_driver_targets}
+   Analysis
+   CodeGen
+   Core
+diff --git a/clang/tools/driver/cc1_main.cpp b/clang/tools/driver/cc1_main.cpp
+index f5e5fad36..976884a86 100644
+--- a/clang/tools/driver/cc1_main.cpp
++++ b/clang/tools/driver/cc1_main.cpp
+@@ -51,7 +51,7 @@
+ #include "llvm/TargetParser/RISCVISAInfo.h"
+ #include <cstdio>
+ 
+-#ifdef CLANG_HAVE_RLIMITS
++#if defined(CLANG_HAVE_RLIMITS) && !defined(__wasi__)
+ #include <sys/resource.h>
+ #endif
+ 
+@@ -78,7 +78,7 @@ static void LLVMErrorHandler(void *UserData, const char *Message,
+   llvm::sys::Process::Exit(GenCrashDiag ? 70 : 1);
+ }
+ 
+-#ifdef CLANG_HAVE_RLIMITS
++#if defined(CLANG_HAVE_RLIMITS) && !defined(__wasi__)
+ /// Attempt to ensure that we have at least 8MiB of usable stack space.
+ static void ensureSufficientStack() {
+   struct rlimit rlim;
+@@ -220,10 +220,18 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
+   PCHOps->registerReader(std::make_unique<ObjectFilePCHContainerReader>());
+ 
+   // Initialize targets first, so that --version shows registered targets.
++#ifdef __wasi__
++  LLVMInitializeWebAssemblyTargetInfo();
++  LLVMInitializeWebAssemblyTarget();
++  LLVMInitializeWebAssemblyTargetMC();
++  LLVMInitializeWebAssemblyAsmPrinter();
++  LLVMInitializeWebAssemblyAsmParser();
++#else
+   llvm::InitializeAllTargets();
+   llvm::InitializeAllTargetMCs();
+   llvm::InitializeAllAsmPrinters();
+   llvm::InitializeAllAsmParsers();
++#endif
+ 
+   // Buffer diagnostics from argument parsing so that we can output them using a
+   // well formed diagnostic object.
+diff --git a/clang/tools/driver/cc1as_main.cpp b/clang/tools/driver/cc1as_main.cpp
+index b661a43c8..b62693669 100644
+--- a/clang/tools/driver/cc1as_main.cpp
++++ b/clang/tools/driver/cc1as_main.cpp
+@@ -642,9 +642,15 @@ static void LLVMErrorHandler(void *UserData, const char *Message,
+ 
+ int cc1as_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
+   // Initialize targets and assembly printers/parsers.
++#ifdef __wasi__
++  LLVMInitializeWebAssemblyTargetInfo();
++  LLVMInitializeWebAssemblyTargetMC();
++  LLVMInitializeWebAssemblyAsmParser();
++#else
+   InitializeAllTargetInfos();
+   InitializeAllTargetMCs();
+   InitializeAllAsmParsers();
++#endif
+ 
+   // Construct our diagnostic client.
+   IntrusiveRefCntPtr<DiagnosticOptions> DiagOpts = new DiagnosticOptions();
+diff --git a/clang/tools/driver/driver.cpp b/clang/tools/driver/driver.cpp
+index 83b5bbb71..4e5a58b97 100644
+--- a/clang/tools/driver/driver.cpp
++++ b/clang/tools/driver/driver.cpp
+@@ -235,7 +235,12 @@ int clang_main(int Argc, char **Argv, const llvm::ToolContext &ToolContext) {
+   if (llvm::sys::Process::FixupStandardFileDescriptors())
+     return 1;
+ 
++#ifdef __wasi__
++  LLVMInitializeWebAssemblyTargetInfo();
++  LLVMInitializeWebAssemblyTarget();
++#else
+   llvm::InitializeAllTargets();
++#endif
+ 
+   llvm::BumpPtrAllocator A;
+   llvm::StringSaver Saver(A);
+diff --git a/lld/Common/Filesystem.cpp b/lld/Common/Filesystem.cpp
+index c2d364419..db97744fa 100644
+--- a/lld/Common/Filesystem.cpp
++++ b/lld/Common/Filesystem.cpp
+@@ -75,7 +75,7 @@ void lld::unlinkAsync(StringRef path) {
+       sys::fs::remove(tmpName);
+   }
+   sys::fs::remove(path);
+-#else
++#elif LLVM_ENABLE_THREADS && !defined(__wasi__)
+   if (parallel::strategy.ThreadsRequested == 1)
+     return;
+ 
+diff --git a/lld/tools/lld/CMakeLists.txt b/lld/tools/lld/CMakeLists.txt
+index 8498a9159..8d8ac0498 100644
+--- a/lld/tools/lld/CMakeLists.txt
++++ b/lld/tools/lld/CMakeLists.txt
+@@ -24,15 +24,23 @@ function(lld_target_link_libraries target type)
+   target_link_libraries(${target} ${type} ${ARGN})
+ endfunction()
+ 
+-lld_target_link_libraries(lld
+-  PRIVATE
+-  lldCommon
+-  lldCOFF
+-  lldELF
+-  lldMachO
+-  lldMinGW
+-  lldWasm
+-  )
++if(WASI)
++  lld_target_link_libraries(lld
++    PRIVATE
++    lldCommon
++    lldWasm
++    )
++else()
++  lld_target_link_libraries(lld
++    PRIVATE
++    lldCommon
++    lldCOFF
++    lldELF
++    lldMachO
++    lldMinGW
++    lldWasm
++    )
++endif()
+ 
+ if(NOT LLD_SYMLINKS_TO_CREATE)
+   set(LLD_SYMLINKS_TO_CREATE
+diff --git a/lld/tools/lld/lld.cpp b/lld/tools/lld/lld.cpp
+index d6800fa1e..20b4fc119 100644
+--- a/lld/tools/lld/lld.cpp
++++ b/lld/tools/lld/lld.cpp
+@@ -66,11 +66,17 @@ static unsigned inTestVerbosity() {
+   return v;
+ }
+ 
++#ifdef __wasi__
++LLD_HAS_DRIVER(wasm)
++#define LLD_ENABLED_DRIVERS {{lld::Wasm, &lld::wasm::link}}
++#else
+ LLD_HAS_DRIVER(coff)
+ LLD_HAS_DRIVER(elf)
+ LLD_HAS_DRIVER(mingw)
+ LLD_HAS_DRIVER(macho)
+ LLD_HAS_DRIVER(wasm)
++#define LLD_ENABLED_DRIVERS LLD_ALL_DRIVERS
++#endif
+ 
+ int lld_main(int argc, char **argv, const llvm::ToolContext &) {
+   sys::Process::UseANSIEscapeCodes(true);
+@@ -87,7 +93,7 @@ int lld_main(int argc, char **argv, const llvm::ToolContext &) {
+   // exception handling and no memory cleanup on exit.
+   if (!inTestVerbosity()) {
+     int r =
+-        lld::unsafeLldMain(args, llvm::outs(), llvm::errs(), LLD_ALL_DRIVERS,
++        lld::unsafeLldMain(args, llvm::outs(), llvm::errs(), LLD_ENABLED_DRIVERS,
+                            /*exitEarly=*/true);
+     return r;
+   }
+@@ -100,7 +106,7 @@ int lld_main(int argc, char **argv, const llvm::ToolContext &) {
+     inTestOutputDisabled = (i != 1);
+ 
+     // Execute one iteration.
+-    auto r = lldMain(args, llvm::outs(), llvm::errs(), LLD_ALL_DRIVERS);
++    auto r = lldMain(args, llvm::outs(), llvm::errs(), LLD_ENABLED_DRIVERS);
+     if (!r.canRunAgain)
+       exitLld(r.retCode); // Exit now, can't re-execute again.
+ 
+diff --git a/lld/wasm/CMakeLists.txt b/lld/wasm/CMakeLists.txt
+index 6033bfbf9..0e36146dd 100644
+--- a/lld/wasm/CMakeLists.txt
++++ b/lld/wasm/CMakeLists.txt
+@@ -2,6 +2,12 @@ set(LLVM_TARGET_DEFINITIONS Options.td)
+ tablegen(LLVM Options.inc -gen-opt-parser-defs)
+ add_public_tablegen_target(WasmOptionsTableGen)
+ 
++if(WASI)
++  set(_lld_wasm_targets WebAssembly)
++else()
++  set(_lld_wasm_targets ${LLVM_TARGETS_TO_BUILD})
++endif()
++
+ add_lld_library(lldWasm
+   Driver.cpp
+   InputChunks.cpp
+@@ -19,7 +25,7 @@ add_lld_library(lldWasm
+   WriterUtils.cpp
+ 
+   LINK_COMPONENTS
+-  ${LLVM_TARGETS_TO_BUILD}
++  ${_lld_wasm_targets}
+   BinaryFormat
+   Core
+   Demangle
+diff --git a/lld/wasm/Driver.cpp b/lld/wasm/Driver.cpp
+index 8c83d17db..a5beb7977 100644
+--- a/lld/wasm/Driver.cpp
++++ b/lld/wasm/Driver.cpp
+@@ -76,10 +76,18 @@ enum {
+ // Technically this can be delayed until we read bitcode files, but
+ // we don't bother to do lazily because the initialization is fast.
+ static void initLLVM() {
++#ifdef __wasi__
++  LLVMInitializeWebAssemblyTargetInfo();
++  LLVMInitializeWebAssemblyTarget();
++  LLVMInitializeWebAssemblyTargetMC();
++  LLVMInitializeWebAssemblyAsmPrinter();
++  LLVMInitializeWebAssemblyAsmParser();
++#else
+   InitializeAllTargets();
+   InitializeAllTargetMCs();
+   InitializeAllAsmPrinters();
+   InitializeAllAsmParsers();
++#endif
+ }
+ 
+ class LinkerDriver {
+diff --git a/llvm/include/llvm/ADT/bit.h b/llvm/include/llvm/ADT/bit.h
+index c42b5e686..34836aafb 100644
+--- a/llvm/include/llvm/ADT/bit.h
++++ b/llvm/include/llvm/ADT/bit.h
+@@ -28,8 +28,8 @@
+ #endif
+ 
+ #if defined(__linux__) || defined(__GNU__) || defined(__HAIKU__) ||            \
+-    defined(__Fuchsia__) || defined(__EMSCRIPTEN__) || defined(__NetBSD__) ||  \
+-    defined(__OpenBSD__) || defined(__DragonFly__)
++    defined(__Fuchsia__) || defined(__EMSCRIPTEN__) || defined(__wasi__) ||    \
++    defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__)
+ #include <endian.h>
+ #elif defined(_AIX)
+ #include <sys/machine.h>
+diff --git a/llvm/lib/Support/CrashRecoveryContext.cpp b/llvm/lib/Support/CrashRecoveryContext.cpp
+index f53aea177..b105c7946 100644
+--- a/llvm/lib/Support/CrashRecoveryContext.cpp
++++ b/llvm/lib/Support/CrashRecoveryContext.cpp
+@@ -14,7 +14,9 @@
+ #include "llvm/Support/thread.h"
+ #include <cassert>
+ #include <mutex>
++#ifndef __wasi__
+ #include <setjmp.h>
++#endif
+ 
+ using namespace llvm;
+ 
+@@ -31,7 +33,9 @@ struct CrashRecoveryContextImpl {
+   const CrashRecoveryContextImpl *Next;
+ 
+   CrashRecoveryContext *CRC;
++#ifndef __wasi__
+   ::jmp_buf JumpBuffer;
++#endif
+   volatile unsigned Failed : 1;
+   unsigned SwitchedThread : 1;
+   unsigned ValidJumpBuffer : 1;
+@@ -73,8 +77,10 @@ public:
+     CRC->RetCode = RetCode;
+ 
+     // Jump back to the RunSafely we were called under.
++#ifndef __wasi__
+     if (ValidJumpBuffer)
+       longjmp(JumpBuffer, 1);
++#endif
+ 
+     // Otherwise let the caller decide of the outcome of the crash. Currently
+     // this occurs when using SEH on Windows with MSVC or clang-cl.
+@@ -342,6 +348,10 @@ static void uninstallExceptionOrSignalHandlers() {
+ // reliable fashion -- if we get a signal outside of a crash recovery context we
+ // simply disable crash recovery and raise the signal again.
+ 
++#ifdef __wasi__
++static void installExceptionOrSignalHandlers() {}
++static void uninstallExceptionOrSignalHandlers() {}
++#else
+ #include <signal.h>
+ 
+ static const int Signals[] =
+@@ -407,11 +417,13 @@ static void uninstallExceptionOrSignalHandlers() {
+   for (unsigned i = 0; i != NumSignals; ++i)
+     sigaction(Signals[i], &PrevActions[i], nullptr);
+ }
++#endif // __wasi__
+ 
+ #endif // !_WIN32
+ 
+ bool CrashRecoveryContext::RunSafely(function_ref<void()> Fn) {
+   // If crash recovery is disabled, do nothing.
++#ifndef __wasi__
+   if (gCrashRecoveryEnabled) {
+     assert(!Impl && "Crash recovery context already initialized!");
+     CrashRecoveryContextImpl *CRCI = new CrashRecoveryContextImpl(this);
+@@ -422,6 +434,7 @@ bool CrashRecoveryContext::RunSafely(function_ref<void()> Fn) {
+       return false;
+     }
+   }
++#endif
+ 
+   Fn();
+   return true;
+@@ -469,7 +482,7 @@ bool CrashRecoveryContext::throwIfCrash(int RetCode) {
+     return false;
+ #if defined(_WIN32)
+   ::RaiseException(RetCode, 0, 0, NULL);
+-#else
++#elif !defined(__wasi__)
+   llvm::sys::unregisterHandlers();
+   raise(RetCode - 128);
+ #endif
+diff --git a/llvm/lib/Support/LockFileManager.cpp b/llvm/lib/Support/LockFileManager.cpp
+index ea040ccf2..674918f31 100644
+--- a/llvm/lib/Support/LockFileManager.cpp
++++ b/llvm/lib/Support/LockFileManager.cpp
+@@ -94,7 +94,7 @@ static std::error_code getHostID(SmallVectorImpl<char> &HostID) {
+   StringRef UUIDRef(UUIDStr);
+   HostID.append(UUIDRef.begin(), UUIDRef.end());
+ 
+-#elif LLVM_ON_UNIX
++#elif LLVM_ON_UNIX && !defined(__wasi__)
+   char HostName[256];
+   HostName[255] = 0;
+   HostName[0] = 0;
+@@ -111,7 +111,7 @@ static std::error_code getHostID(SmallVectorImpl<char> &HostID) {
+ }
+ 
+ bool LockFileManager::processStillExecuting(StringRef HostID, int PID) {
+-#if LLVM_ON_UNIX && !defined(__ANDROID__)
++#if LLVM_ON_UNIX && !defined(__ANDROID__) && !defined(__wasi__)
+   SmallString<256> StoredHostID;
+   if (getHostID(StoredHostID))
+     return true; // Conservatively assume it's executing on error.
+diff --git a/llvm/lib/Support/Unix/Path.inc b/llvm/lib/Support/Unix/Path.inc
+index cf05db546..2aac0a86d 100644
+--- a/llvm/lib/Support/Unix/Path.inc
++++ b/llvm/lib/Support/Unix/Path.inc
+@@ -32,7 +32,9 @@
+ #endif
+ 
+ #include <dirent.h>
++#ifndef __wasi__
+ #include <pwd.h>
++#endif
+ #include <sys/file.h>
+ 
+ #ifdef __APPLE__
+@@ -334,6 +336,9 @@ std::string getMainExecutable(const char *argv0, void *MainAddr) {
+   char link_path[PATH_MAX];
+   if (realpath(DLInfo.dli_fname, link_path))
+     return link_path;
++#elif defined(__wasi__)
++  (void)MainAddr;
++  return argv0 ? std::string(argv0) : "";
+ #else
+ #error GetMainExecutable is not implemented on this host yet.
+ #endif
+@@ -505,7 +510,7 @@ static bool is_local_impl(struct STATVFS &Vfs) {
+ #elif defined(__Fuchsia__)
+   // Fuchsia doesn't yet support remote filesystem mounts.
+   return true;
+-#elif defined(__EMSCRIPTEN__)
++#elif defined(__EMSCRIPTEN__) || defined(__wasi__)
+   // Emscripten doesn't currently support remote filesystem mounts.
+   return true;
+ #elif defined(__HAIKU__)
+@@ -673,6 +678,7 @@ static void expandTildeExpr(SmallVectorImpl<char> &Path) {
+     return;
+   }
+ 
++#ifndef __wasi__
+   // This is a string of the form ~username/, look up this user's entry in the
+   // password database.
+   std::unique_ptr<char[]> Buf;
+@@ -694,6 +700,9 @@ static void expandTildeExpr(SmallVectorImpl<char> &Path) {
+   Path.clear();
+   Path.append(Entry->pw_dir, Entry->pw_dir + strlen(Entry->pw_dir));
+   llvm::sys::path::append(Path, Storage);
++#else
++  (void)Remainder;
++#endif
+ }
+ 
+ void expand_tilde(const Twine &path, SmallVectorImpl<char> &dest) {
+@@ -770,11 +779,15 @@ std::error_code status(int FD, file_status &Result) {
+ }
+ 
+ unsigned getUmask() {
++#ifdef __wasi__
++  return 0;
++#else
+   // Chose arbitary new mask and reset the umask to the old mask.
+   // umask(2) never fails so ignore the return of the second call.
+   unsigned Mask = ::umask(0);
+   (void)::umask(Mask);
+   return Mask;
++#endif
+ }
+ 
+ std::error_code setPermissions(const Twine &Path, perms Permissions) {
+@@ -880,7 +893,7 @@ void mapped_file_region::dontNeedImpl() {
+   assert(Mode == mapped_file_region::readonly);
+   if (!Mapping)
+     return;
+-#if defined(__MVS__) || defined(_AIX)
++#if defined(__MVS__) || defined(_AIX) || defined(__wasi__)
+     // If we don't have madvise, or it isn't beneficial, treat this as a no-op.
+ #elif defined(POSIX_MADV_DONTNEED)
+   ::posix_madvise(Mapping, Size, POSIX_MADV_DONTNEED);
+@@ -1224,6 +1237,11 @@ Expected<size_t> readNativeFileSlice(file_t FD, MutableArrayRef<char> Buf,
+ }
+ 
+ std::error_code tryLockFile(int FD, std::chrono::milliseconds Timeout) {
++#ifdef __wasi__
++  (void)FD;
++  (void)Timeout;
++  return std::error_code();
++#else
+   auto Start = std::chrono::steady_clock::now();
+   auto End = Start + Timeout;
+   do {
+@@ -1241,9 +1259,14 @@ std::error_code tryLockFile(int FD, std::chrono::milliseconds Timeout) {
+     usleep(1000);
+   } while (std::chrono::steady_clock::now() < End);
+   return make_error_code(errc::no_lock_available);
++#endif
+ }
+ 
+ std::error_code lockFile(int FD) {
++#ifdef __wasi__
++  (void)FD;
++  return std::error_code();
++#else
+   struct flock Lock;
+   memset(&Lock, 0, sizeof(Lock));
+   Lock.l_type = F_WRLCK;
+@@ -1253,9 +1276,14 @@ std::error_code lockFile(int FD) {
+   if (::fcntl(FD, F_SETLKW, &Lock) != -1)
+     return std::error_code();
+   return errnoAsErrorCode();
++#endif
+ }
+ 
+ std::error_code unlockFile(int FD) {
++#ifdef __wasi__
++  (void)FD;
++  return std::error_code();
++#else
+   struct flock Lock;
+   Lock.l_type = F_UNLCK;
+   Lock.l_whence = SEEK_SET;
+@@ -1264,6 +1292,7 @@ std::error_code unlockFile(int FD) {
+   if (::fcntl(FD, F_SETLK, &Lock) != -1)
+     return std::error_code();
+   return errnoAsErrorCode();
++#endif
+ }
+ 
+ std::error_code closeFile(file_t &F) {
+@@ -1335,11 +1364,18 @@ std::error_code real_path(const Twine &path, SmallVectorImpl<char> &dest,
+ }
+ 
+ std::error_code changeFileOwnership(int FD, uint32_t Owner, uint32_t Group) {
++#ifdef __wasi__
++  (void)FD;
++  (void)Owner;
++  (void)Group;
++  return make_error_code(errc::function_not_supported);
++#else
+   auto FChown = [&]() { return ::fchown(FD, Owner, Group); };
+   // Retry if fchown call fails due to interruption.
+   if ((sys::RetryAfterSignal(-1, FChown)) < 0)
+     return errnoAsErrorCode();
+   return std::error_code();
++#endif
+ }
+ 
+ } // end namespace fs
+@@ -1347,8 +1383,9 @@ std::error_code changeFileOwnership(int FD, uint32_t Owner, uint32_t Group) {
+ namespace path {
+ 
+ bool home_directory(SmallVectorImpl<char> &result) {
+-  std::unique_ptr<char[]> Buf;
+   char *RequestedDir = getenv("HOME");
++#ifndef __wasi__
++  std::unique_ptr<char[]> Buf;
+   if (!RequestedDir) {
+     long BufSize = sysconf(_SC_GETPW_R_SIZE_MAX);
+     if (BufSize <= 0)
+@@ -1360,6 +1397,7 @@ bool home_directory(SmallVectorImpl<char> &result) {
+     if (pw && pw->pw_dir)
+       RequestedDir = pw->pw_dir;
+   }
++#endif
+   if (!RequestedDir)
+     return false;
+ 
+diff --git a/llvm/lib/Support/Unix/Process.inc b/llvm/lib/Support/Unix/Process.inc
+index 84b10ff5d..ff28d1179 100644
+--- a/llvm/lib/Support/Unix/Process.inc
++++ b/llvm/lib/Support/Unix/Process.inc
+@@ -225,6 +225,9 @@ private:
+ } // namespace
+ 
+ std::error_code Process::FixupStandardFileDescriptors() {
++#ifdef __wasi__
++  return std::error_code();
++#else
+   int NullFD = -1;
+   FDCloser FDC(NullFD);
+   const int StandardFDs[] = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO};
+@@ -256,9 +259,15 @@ std::error_code Process::FixupStandardFileDescriptors() {
+       return errnoAsErrorCode();
+   }
+   return std::error_code();
++#endif
+ }
+ 
+ std::error_code Process::SafelyCloseFileDescriptor(int FD) {
++#ifdef __wasi__
++  if (::close(FD) < 0)
++    return std::error_code(errno, std::generic_category());
++  return std::error_code();
++#else
+   // Create a signal set filled with *all* signals.
+   sigset_t FullSet, SavedSet;
+   if (sigfillset(&FullSet) < 0 || sigfillset(&SavedSet) < 0)
+@@ -291,6 +300,7 @@ std::error_code Process::SafelyCloseFileDescriptor(int FD) {
+   if (ErrnoFromClose)
+     return std::error_code(ErrnoFromClose, std::generic_category());
+   return std::error_code(EC, std::generic_category());
++#endif
+ }
+ 
+ bool Process::StandardInIsUserInput() {
+diff --git a/llvm/lib/Support/Unix/Program.inc b/llvm/lib/Support/Unix/Program.inc
+index 2742734bb..161c57e04 100644
+--- a/llvm/lib/Support/Unix/Program.inc
++++ b/llvm/lib/Support/Unix/Program.inc
+@@ -96,6 +96,7 @@ ErrorOr<std::string> sys::findProgramByName(StringRef Name,
+   return errc::no_such_file_or_directory;
+ }
+ 
++#ifndef __wasi__
+ static bool RedirectIO(std::optional<StringRef> Path, int FD, std::string *ErrMsg) {
+   if (!Path) // Noop
+     return false;
+@@ -123,6 +124,7 @@ static bool RedirectIO(std::optional<StringRef> Path, int FD, std::string *ErrMs
+   close(InFD); // Close the original FD
+   return false;
+ }
++#endif
+ 
+ #ifdef HAVE_POSIX_SPAWN
+ static bool RedirectIO_PS(const std::string *Path, int FD, std::string *ErrMsg,
+@@ -143,6 +145,7 @@ static bool RedirectIO_PS(const std::string *Path, int FD, std::string *ErrMsg,
+ }
+ #endif
+ 
++#ifndef __wasi__
+ static void TimeOutHandler(int Sig) {}
+ 
+ static void SetMemoryLimits(unsigned size) {
+@@ -171,6 +174,7 @@ toNullTerminatedCStringArray(ArrayRef<StringRef> Strings, StringSaver &Saver) {
+   Result.push_back(nullptr);
+   return Result;
+ }
++#endif
+ 
+ static bool Execute(ProcessInfo &PI, StringRef Program,
+                     ArrayRef<StringRef> Args,
+@@ -178,6 +182,11 @@ static bool Execute(ProcessInfo &PI, StringRef Program,
+                     ArrayRef<std::optional<StringRef>> Redirects,
+                     unsigned MemoryLimit, std::string *ErrMsg,
+                     BitVector *AffinityMask, bool DetachProcess) {
++#ifdef __wasi__
++  if (ErrMsg)
++    *ErrMsg = "Subprocess execution is not supported on WASI";
++  return false;
++#else
+   if (!llvm::sys::fs::exists(Program)) {
+     if (ErrMsg)
+       *ErrMsg = std::string("Executable \"") + Program.str() +
+@@ -347,6 +356,7 @@ static bool Execute(ProcessInfo &PI, StringRef Program,
+   PI.Process = child;
+ 
+   return true;
++#endif
+ }
+ 
+ namespace llvm {
+@@ -354,7 +364,7 @@ namespace sys {
+ 
+ #if defined(_AIX)
+ static pid_t(wait4)(pid_t pid, int *status, int options, struct rusage *usage);
+-#elif !defined(__Fuchsia__)
++#elif !defined(__Fuchsia__) && !defined(__wasi__)
+ using ::wait4;
+ #endif
+ 
+@@ -400,6 +410,13 @@ ProcessInfo llvm::sys::Wait(const ProcessInfo &PI,
+                             std::string *ErrMsg,
+                             std::optional<ProcessStatistics> *ProcStat,
+                             bool Polling) {
++#ifdef __wasi__
++  if (ErrMsg)
++    *ErrMsg = "Subprocess wait is not supported on WASI";
++  ProcessInfo WaitResult;
++  WaitResult.ReturnCode = -1;
++  return WaitResult;
++#else
+   struct sigaction Act, Old;
+   assert(PI.Pid && "invalid pid to wait on, process not started?");
+ 
+@@ -517,6 +534,7 @@ ProcessInfo llvm::sys::Wait(const ProcessInfo &PI,
+     WaitResult.ReturnCode = -2;
+   }
+   return WaitResult;
++#endif
+ }
+ 
+ std::error_code llvm::sys::ChangeStdinMode(fs::OpenFlags Flags) {
+@@ -565,6 +583,9 @@ llvm::sys::writeFileWithEncoding(StringRef FileName, StringRef Contents,
+ 
+ bool llvm::sys::commandLineFitsWithinSystemLimits(StringRef Program,
+                                                   ArrayRef<StringRef> Args) {
++#ifdef __wasi__
++  return true;
++#else
+   static long ArgMax = sysconf(_SC_ARG_MAX);
+   // POSIX requires that _POSIX_ARG_MAX is 4096, which is the lowest possible
+   // value for ARG_MAX on a POSIX compliant system.
+@@ -602,4 +623,5 @@ bool llvm::sys::commandLineFitsWithinSystemLimits(StringRef Program,
+   }
+ 
+   return true;
++#endif
+ }
+diff --git a/llvm/lib/Support/Unix/Signals.inc b/llvm/lib/Support/Unix/Signals.inc
+index 298fde1a3..96a4689b4 100644
+--- a/llvm/lib/Support/Unix/Signals.inc
++++ b/llvm/lib/Support/Unix/Signals.inc
+@@ -82,8 +82,10 @@
+ 
+ using namespace llvm;
+ 
++#ifndef __wasi__
+ static void SignalHandler(int Sig);     // defined below.
+ static void InfoSignalHandler(int Sig); // defined below.
++#endif
+ 
+ using SignalHandlerFunctionType = void (*)();
+ /// The function to call if ctrl-c is pressed.
+@@ -206,6 +208,19 @@ struct FilesToRemoveCleanup {
+ 
+ static StringRef Argv0;
+ 
++/// Process the FilesToRemove list.
++static void RemoveFilesToRemove() {
++  FileToRemoveList::removeAllFiles(FilesToRemove);
++}
++
++#ifdef __wasi__
++static void RegisterHandlers() {}
++void sys::unregisterHandlers() {}
++void sys::CleanupOnSignal(uintptr_t) {
++  RemoveFilesToRemove();
++  llvm::sys::RunSignalHandlers();
++}
++#else
+ /// Signals that represent requested termination. There's no bug or failure, or
+ /// if there is, it's not our direct responsibility. For whatever reason, our
+ /// continued execution is no longer desirable.
+@@ -346,11 +361,6 @@ void sys::unregisterHandlers() {
+   }
+ }
+ 
+-/// Process the FilesToRemove list.
+-static void RemoveFilesToRemove() {
+-  FileToRemoveList::removeAllFiles(FilesToRemove);
+-}
+-
+ void sys::CleanupOnSignal(uintptr_t Context) {
+   int Sig = (int)Context;
+ 
+@@ -417,6 +427,7 @@ static void InfoSignalHandler(int Sig) {
+   if (SignalHandlerFunctionType CurrentInfoFunction = InfoSignalFunction)
+     CurrentInfoFunction();
+ }
++#endif
+ 
+ void llvm::sys::RunInterruptHandlers() { RemoveFilesToRemove(); }
+ 
+diff --git a/llvm/lib/Support/Unix/Unix.h b/llvm/lib/Support/Unix/Unix.h
+index 1599241a3..8b1cd3da5 100644
+--- a/llvm/lib/Support/Unix/Unix.h
++++ b/llvm/lib/Support/Unix/Unix.h
+@@ -30,7 +30,9 @@
+ #include <cstring>
+ #include <string>
+ #include <sys/types.h>
++#ifndef __wasi__
+ #include <sys/wait.h>
++#endif
+ 
+ #ifdef HAVE_UNISTD_H
+ #include <unistd.h>
+diff --git a/llvm/lib/Support/Unix/Watchdog.inc b/llvm/lib/Support/Unix/Watchdog.inc
+index b33e52d88..b18f0a40c 100644
+--- a/llvm/lib/Support/Unix/Watchdog.inc
++++ b/llvm/lib/Support/Unix/Watchdog.inc
+@@ -19,13 +19,13 @@
+ namespace llvm {
+ namespace sys {
+ Watchdog::Watchdog(unsigned int seconds) {
+-#ifdef HAVE_UNISTD_H
++#if defined(HAVE_UNISTD_H) && !defined(__wasi__)
+   alarm(seconds);
+ #endif
+ }
+ 
+ Watchdog::~Watchdog() {
+-#ifdef HAVE_UNISTD_H
++#if defined(HAVE_UNISTD_H) && !defined(__wasi__)
+   alarm(0);
+ #endif
+ }
+diff --git a/llvm/lib/Support/raw_socket_stream.cpp b/llvm/lib/Support/raw_socket_stream.cpp
+index 04b323308..f6b0ad1ca 100644
+--- a/llvm/lib/Support/raw_socket_stream.cpp
++++ b/llvm/lib/Support/raw_socket_stream.cpp
+@@ -24,7 +24,9 @@
+ #ifndef _WIN32
+ #include <poll.h>
+ #include <sys/socket.h>
++#ifndef __wasi__
+ #include <sys/un.h>
++#endif
+ #else
+ #include "llvm/Support/Windows/WindowsSupport.h"
+ // winsock2.h must be included before afunix.h. Briefly turn off clang-format to
+@@ -42,6 +44,56 @@
+ 
+ using namespace llvm;
+ 
++#ifdef __wasi__
++ListeningSocket::ListeningSocket(int SocketFD, StringRef SocketPath,
++                                 int PipeFD[2])
++    : FD(SocketFD), SocketPath(SocketPath), PipeFD{PipeFD[0], PipeFD[1]} {}
++
++ListeningSocket::ListeningSocket(ListeningSocket &&LS)
++    : FD(LS.FD.load()), SocketPath(LS.SocketPath),
++      PipeFD{LS.PipeFD[0], LS.PipeFD[1]} {
++  LS.FD = -1;
++  LS.SocketPath.clear();
++  LS.PipeFD[0] = -1;
++  LS.PipeFD[1] = -1;
++}
++
++Expected<ListeningSocket> ListeningSocket::createUnix(StringRef, int) {
++  return llvm::make_error<StringError>(
++      std::make_error_code(std::errc::function_not_supported),
++      "UNIX sockets are not supported on WASI");
++}
++
++Expected<std::unique_ptr<raw_socket_stream>>
++ListeningSocket::accept(const std::chrono::milliseconds &) {
++  return llvm::make_error<StringError>(
++      std::make_error_code(std::errc::function_not_supported),
++      "UNIX sockets are not supported on WASI");
++}
++
++void ListeningSocket::shutdown() { FD = -1; }
++
++ListeningSocket::~ListeningSocket() {}
++
++raw_socket_stream::raw_socket_stream(int SocketFD)
++    : raw_fd_stream(SocketFD, true) {}
++
++raw_socket_stream::~raw_socket_stream() {}
++
++Expected<std::unique_ptr<raw_socket_stream>>
++raw_socket_stream::createConnectedUnix(StringRef) {
++  return llvm::make_error<StringError>(
++      std::make_error_code(std::errc::function_not_supported),
++      "UNIX sockets are not supported on WASI");
++}
++
++ssize_t raw_socket_stream::read(char *, size_t,
++                                const std::chrono::milliseconds &) {
++  raw_fd_stream::error_detected(
++      std::make_error_code(std::errc::function_not_supported));
++  return -1;
++}
++#else
+ #ifdef _WIN32
+ WSABalancer::WSABalancer() {
+   WSADATA WsaData;
+@@ -339,3 +391,4 @@ ssize_t raw_socket_stream::read(char *Ptr, size_t Size,
+   }
+   return raw_fd_stream::read(Ptr, Size);
+ }
++#endif // __wasi__

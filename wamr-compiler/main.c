@@ -11,6 +11,112 @@
 
 #include <llvm-c/Support.h>
 
+#if WASM_ENABLE_LIBC_WASI == 0 && WASM_ENABLE_UVWASI == 0
+/* When building wamrc without a host WASI runtime implementation (e.g. on a
+ * WASI host), register the standard WASI preview1 symbol signatures so AOT
+ * compilation emits direct bounds-checked native pointer calls identical to
+ * native host wamrc builds. */
+#define WASI_SIG_ENTRY(func_name, sig) \
+    { #func_name, (void *)(uintptr_t)1, sig, NULL }
+
+static NativeSymbol g_wasi_compiler_sig_symbols[] = {
+    WASI_SIG_ENTRY(args_get, "(**)i"),
+    WASI_SIG_ENTRY(args_sizes_get, "(**)i"),
+    WASI_SIG_ENTRY(clock_res_get, "(i*)i"),
+    WASI_SIG_ENTRY(clock_time_get, "(iI*)i"),
+    WASI_SIG_ENTRY(environ_get, "(**)i"),
+    WASI_SIG_ENTRY(environ_sizes_get, "(**)i"),
+    WASI_SIG_ENTRY(fd_prestat_get, "(i*)i"),
+    WASI_SIG_ENTRY(fd_prestat_dir_name, "(i*~)i"),
+    WASI_SIG_ENTRY(fd_close, "(i)i"),
+    WASI_SIG_ENTRY(fd_datasync, "(i)i"),
+    WASI_SIG_ENTRY(fd_pread, "(i*iI*)i"),
+    WASI_SIG_ENTRY(fd_pwrite, "(i*iI*)i"),
+    WASI_SIG_ENTRY(fd_read, "(i*i*)i"),
+    WASI_SIG_ENTRY(fd_renumber, "(ii)i"),
+    WASI_SIG_ENTRY(fd_seek, "(iIi*)i"),
+    WASI_SIG_ENTRY(fd_tell, "(i*)i"),
+    WASI_SIG_ENTRY(fd_fdstat_get, "(i*)i"),
+    WASI_SIG_ENTRY(fd_fdstat_set_flags, "(ii)i"),
+    WASI_SIG_ENTRY(fd_fdstat_set_rights, "(iII)i"),
+    WASI_SIG_ENTRY(fd_sync, "(i)i"),
+    WASI_SIG_ENTRY(fd_write, "(i*i*)i"),
+    WASI_SIG_ENTRY(fd_advise, "(iIIi)i"),
+    WASI_SIG_ENTRY(fd_allocate, "(iII)i"),
+    WASI_SIG_ENTRY(path_create_directory, "(i*~)i"),
+    WASI_SIG_ENTRY(path_link, "(ii*~i*~)i"),
+    WASI_SIG_ENTRY(path_open, "(ii*~iIIi*)i"),
+    WASI_SIG_ENTRY(fd_readdir, "(i*~I*)i"),
+    WASI_SIG_ENTRY(path_readlink, "(i*~*~*)i"),
+    WASI_SIG_ENTRY(path_rename, "(i*~i*~)i"),
+    WASI_SIG_ENTRY(fd_filestat_get, "(i*)i"),
+    WASI_SIG_ENTRY(fd_filestat_set_times, "(iIIi)i"),
+    WASI_SIG_ENTRY(fd_filestat_set_size, "(iI)i"),
+    WASI_SIG_ENTRY(path_filestat_get, "(ii*~*)i"),
+    WASI_SIG_ENTRY(path_filestat_set_times, "(ii*~IIi)i"),
+    WASI_SIG_ENTRY(path_symlink, "(*~i*~)i"),
+    WASI_SIG_ENTRY(path_unlink_file, "(i*~)i"),
+    WASI_SIG_ENTRY(path_remove_directory, "(i*~)i"),
+    WASI_SIG_ENTRY(poll_oneoff, "(**i*)i"),
+    WASI_SIG_ENTRY(proc_exit, "(i)"),
+    WASI_SIG_ENTRY(proc_raise, "(i)i"),
+    WASI_SIG_ENTRY(random_get, "(*~)i"),
+    WASI_SIG_ENTRY(sock_accept, "(ii*)i"),
+    WASI_SIG_ENTRY(sock_addr_local, "(i*)i"),
+    WASI_SIG_ENTRY(sock_addr_remote, "(i*)i"),
+    WASI_SIG_ENTRY(sock_addr_resolve, "($$**i*)i"),
+    WASI_SIG_ENTRY(sock_bind, "(i*)i"),
+    WASI_SIG_ENTRY(sock_close, "(i)i"),
+    WASI_SIG_ENTRY(sock_connect, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_broadcast, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_keep_alive, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_linger, "(i**)i"),
+    WASI_SIG_ENTRY(sock_get_recv_buf_size, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_recv_timeout, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_reuse_addr, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_reuse_port, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_send_buf_size, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_send_timeout, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_tcp_fastopen_connect, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_tcp_keep_idle, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_tcp_keep_intvl, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_tcp_no_delay, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_tcp_quick_ack, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_ip_multicast_loop, "(ii*)i"),
+    WASI_SIG_ENTRY(sock_get_ip_multicast_ttl, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_ip_ttl, "(i*)i"),
+    WASI_SIG_ENTRY(sock_get_ipv6_only, "(i*)i"),
+    WASI_SIG_ENTRY(sock_listen, "(ii)i"),
+    WASI_SIG_ENTRY(sock_open, "(iii*)i"),
+    WASI_SIG_ENTRY(sock_recv, "(i*ii**)i"),
+    WASI_SIG_ENTRY(sock_recv_from, "(i*ii**)i"),
+    WASI_SIG_ENTRY(sock_send, "(i*ii*)i"),
+    WASI_SIG_ENTRY(sock_send_to, "(i*ii**)i"),
+    WASI_SIG_ENTRY(sock_set_broadcast, "(ii)i"),
+    WASI_SIG_ENTRY(sock_set_keep_alive, "(ii)i"),
+    WASI_SIG_ENTRY(sock_set_linger, "(iii)i"),
+    WASI_SIG_ENTRY(sock_set_recv_buf_size, "(ii)i"),
+    WASI_SIG_ENTRY(sock_set_recv_timeout, "(iI)i"),
+    WASI_SIG_ENTRY(sock_set_reuse_addr, "(ii)i"),
+    WASI_SIG_ENTRY(sock_set_reuse_port, "(ii)i"),
+    WASI_SIG_ENTRY(sock_set_send_buf_size, "(ii)i"),
+    WASI_SIG_ENTRY(sock_set_send_timeout, "(iI)i"),
+    WASI_SIG_ENTRY(sock_set_tcp_fastopen_connect, "(ii)i"),
+    WASI_SIG_ENTRY(sock_set_tcp_keep_idle, "(ii)i"),
+    WASI_SIG_ENTRY(sock_set_tcp_keep_intvl, "(ii)i"),
+    WASI_SIG_ENTRY(sock_set_tcp_no_delay, "(ii)i"),
+    WASI_SIG_ENTRY(sock_set_tcp_quick_ack, "(ii)i"),
+    WASI_SIG_ENTRY(sock_set_ip_multicast_loop, "(iii)i"),
+    WASI_SIG_ENTRY(sock_set_ip_multicast_ttl, "(ii)i"),
+    WASI_SIG_ENTRY(sock_set_ip_add_membership, "(i*i)i"),
+    WASI_SIG_ENTRY(sock_set_ip_drop_membership, "(i*i)i"),
+    WASI_SIG_ENTRY(sock_set_ip_ttl, "(ii)i"),
+    WASI_SIG_ENTRY(sock_set_ipv6_only, "(ii)i"),
+    WASI_SIG_ENTRY(sock_shutdown, "(ii)i"),
+    WASI_SIG_ENTRY(sched_yield, "()i"),
+};
+#endif
+
 #if BH_HAS_DLFCN
 #include <dlfcn.h>
 
@@ -117,7 +223,7 @@ print_help()
     printf("                            <sub> = for ex. on arm or thumb: v5, v6m, v7a, v7m, etc.\n");
     printf("                            Use --target=help to list supported targets\n");
     printf("                            Or, provide a triple in the format of <arch>-<vendor>-<os>-<abi>.\n");
-    printf("                            By doing this, --target-abi, --cpu, and --cpu-features will be ignored.\n");
+    printf("                            By doing this, --target-abi will be ignored.\n");
     printf("                            The triple will only be normalized without any further verification.\n");
     printf("  --target-abi=<abi>        Set the target ABI, e.g. gnu, eabi, gnueabihf, msvc, etc.\n");
     printf("                              Default is gnu if target isn't riscv64 or riscv32\n");
@@ -764,6 +870,15 @@ main(int argc, char *argv[])
         return -1;
     }
 
+#if WASM_ENABLE_LIBC_WASI == 0 && WASM_ENABLE_UVWASI == 0
+    (void)wasm_runtime_register_natives(
+        "wasi_unstable", g_wasi_compiler_sig_symbols,
+        (uint32)(sizeof(g_wasi_compiler_sig_symbols) / sizeof(NativeSymbol)));
+    (void)wasm_runtime_register_natives(
+        "wasi_snapshot_preview1", g_wasi_compiler_sig_symbols,
+        (uint32)(sizeof(g_wasi_compiler_sig_symbols) / sizeof(NativeSymbol)));
+#endif
+
     bh_log_set_verbose_level(log_verbose_level);
 
 #if BH_HAS_DLFCN
@@ -822,8 +937,6 @@ main(int argc, char *argv[])
         printf("%s\n", aot_get_last_error());
         goto fail4;
     }
-
-    bh_print_time("Begin to compile");
 
     if (!aot_compile_wasm(comp_ctx)) {
         printf("%s\n", aot_get_last_error());
