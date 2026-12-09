@@ -31,6 +31,9 @@
 extern "C" {
 #endif
 
+#ifdef __wasi__
+#include <wasi/api.h>
+#else
 /* There is no need to check the WASI layout if we're using uvwasi or libc-wasi
  * is not enabled at all. */
 #if WASM_ENABLE_UVWASI != 0 || WASM_ENABLE_LIBC_WASI == 0
@@ -528,6 +531,8 @@ assert_wasi_layout(sizeof(__wasi_subscription_t) == 48, "witx calculated size");
 assert_wasi_layout(_Alignof(__wasi_subscription_t) == 8, "witx calculated align");
 assert_wasi_layout(offsetof(__wasi_subscription_t, userdata) == 0, "witx calculated offset");
 assert_wasi_layout(offsetof(__wasi_subscription_t, u) == 8, "witx calculated offset");
+#undef assert_wasi_layout
+#endif /* __wasi__ */
 
 /* keep syncing with wasi_socket_ext.h */
 typedef enum {
@@ -599,8 +604,6 @@ typedef struct __wasi_addr_info_hints_t {
    // this is to workaround lack of optional parameters
    uint8_t hints_enabled;
 } __wasi_addr_info_hints_t;
-
-#undef assert_wasi_layout
 
 /* clang-format on */
 #ifdef __cplusplus

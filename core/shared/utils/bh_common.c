@@ -172,7 +172,10 @@ bh_system(const char *cmd)
 {
     int ret;
 
-#if !(defined(_WIN32) || defined(_WIN32_))
+#if defined(__wasi__)
+    (void)cmd;
+    ret = -1;
+#elif !(defined(_WIN32) || defined(_WIN32_))
     ret = system(cmd);
 #else
     ret = _spawnlp(_P_WAIT, "cmd.exe", "/c", cmd, NULL);
@@ -189,6 +192,15 @@ _mktemp_s(char *nameTemplate, size_t sizeInChars);
 bool
 bh_mkstemp(char *file_name, size_t name_len)
 {
+#if defined(__wasi__)
+    static unsigned int s_tmp_seq = 0;
+    size_t len = strlen(file_name);
+    (void)name_len;
+    if (len < 6)
+        return false;
+    snprintf(file_name + len - 6, 7, "%06u", (++s_tmp_seq) % 1000000U);
+    return true;
+#else
     int fd;
 
 #if !(defined(_WIN32) || defined(_WIN32_))
@@ -213,5 +225,6 @@ bh_mkstemp(char *file_name, size_t name_len)
     return true;
 fail:
     return false;
+#endif
 }
 #endif /* End of WASM_ENABLE_WAMR_COMPILER != 0 || WASM_ENABLE_JIT != 0 */
